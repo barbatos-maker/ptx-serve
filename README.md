@@ -10,6 +10,11 @@
 
 **Dual-RTX 5060 Ti 16GB (Blackwell `sm_120a`, PCIe Gen5 ×8 P2P, NVLink 없음)** 환경을 위해 Python · PyTorch · Ray · NCCL 런타임 없이 **Rust + CUDA C++ (`sm_120a` 인라인 PTX) + AVX-512**로 처음부터 구축한 단일 바이너리(`~19 MiB`) 베어메탈 LLM 서빙 엔진입니다.
 
+> [!WARNING]
+> **하드웨어 호환성 및 제작 안내**
+> - 이 엔진은 작성자의 개인 하드웨어 구성(**2× RTX 5060 Ti 16GB `sm_120a` · PCIe Gen5 ×8 PHB P2P · 32 GiB RAM · CUDA 13.3**)에 맞춰 극한으로 최적화되었기 때문에, **다른 하드웨어 구성에서의 정상 작동이나 성능은 장담하지 않습니다.**
+> - 이 프로젝트는 **AI(Gemini Neon · GPT-6.3 Astra)** 가 설계·구현·검증해 제작했습니다.
+
 - **단일 통합 바이너리 (`--engine auto`):** 체크포인트 자동 판별, OpenAI 호환 HTTP/SSE API, 스트리밍 추론/툴콜 파서, `llguidance` 구조화 출력, TOML/JSON + CLI 희소 오버라이드(`ptx-cli plan` / `ptx-serve`).
 - **무(無) Python/NCCL/Ray:** 단일 프로세스 2-GPU **UVA P2P AllReduce (`4.48 µs` B=1)** + **전체 디코드·DFlash2 검증 CUDA Graph 캡처**.
 - **Zero-Spill Blackwell 커널:** 전체 **288개 `sm_120a` CUDA 함수 `STL = 0, LDL = 0`** (`cuobjdump -sass` 전수 검증).
@@ -180,6 +185,11 @@ curl -s -X POST "http://127.0.0.1:8000/wake_up"         # ~2.1s(Warm) 내 VA·�
 [한국어](#ptx-serve) | **English**
 
 **`ptx-serve`** is a bare-metal, single-binary (`~19 MiB`) LLM serving engine written from scratch in **Rust + CUDA C++ (`sm_120a` inline PTX) + AVX-512**, purpose-built for **Dual RTX 5060 Ti 16GB (Blackwell `sm_120a`, PCIe Gen5 ×8 PHB P2P, no NVLink)** with **zero Python, PyTorch, Ray, or NCCL runtime dependencies**.
+
+> [!WARNING]
+> **Hardware Compatibility & Authorship Notice**
+> - This engine is heavily tuned for the author's specific hardware setup (**2× RTX 5060 Ti 16GB `sm_120a`, PCIe Gen5 ×8 PHB P2P, 32 GiB RAM, CUDA 13.3**); **working operation or performance on other hardware configurations is not guaranteed.**
+> - This project was built by **AI (Gemini Neon & GPT-6.3 Astra)**.
 
 ### Highlights
 - **Single Unified Binary (`--engine auto`):** Automatic checkpoint/quantization detection across `Muse-Glimmer-1.5-30B-NVFP4` (+ official `DFlash2-16`), `Qwen4-35B-A3B` (+ `DFlash2` + droppable 19.07 GiB NVMe `mmap` Layer-2 PLE), `Inkling-2-Mini` (+ `DFlash2`, 500K KV), and `Muse-Glimmer 1.0`.
