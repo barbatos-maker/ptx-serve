@@ -1,0 +1,18 @@
+[package]
+name = "ptx-http"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-stream.workspace = true
+axum.workspace = true
+ptx-fsm.workspace = true
+ptx-kv.workspace = true
+ptx-text.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+jsonschema = { version = "0.37", default-features = false }

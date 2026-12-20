@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ptx-fsm",
+    "crates/ptx-weights",
+    "crates/ptx-kv",
+    "crates/ptx-ffi",
+    "crates/ptx-http",
+    "crates/ptx-text",
+    "crates/ptx-cli",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+ptx-ffi = { path = "crates/ptx-ffi" }
+ptx-fsm = { path = "crates/ptx-fsm" }
+ptx-http = { path = "crates/ptx-http" }
+ptx-text = { path = "crates/ptx-text" }
+ptx-kv = { path = "crates/ptx-kv" }
+ptx-weights = { path = "crates/ptx-weights" }
+async-stream = "0.3"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+clap = { version = "4.5", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+half = "2.4"
+toml = "0.8"
+memmap2 = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = { version = "0.6", features = ["all"] }
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }

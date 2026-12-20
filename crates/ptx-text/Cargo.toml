@@ -1,0 +1,20 @@
+[package]
+name = "ptx-text"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+aho-corasick = "1"
+ptx-weights.workspace = true
+base64 = "0.22"
+# Validate tool and response schemas locally, without HTTP or file resolution.
+jsonschema = { version = "0.37", default-features = false }
+libc = "0.2"
+memmap2.workspace = true
+regex = "1"
+ryu = "1"
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order"] }
+thiserror.workspace = true
+uuid = { version = "1", features = ["v4"] }
