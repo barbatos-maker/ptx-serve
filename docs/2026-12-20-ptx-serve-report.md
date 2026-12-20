@@ -14,10 +14,10 @@
 
 | 목표 | 구현 및 검증 결과 | 상태 |
 |---|---|---|
-| **단일 통합 엔진** | `--engine auto`로 체크포인트 자동 판별(`Inkling-2-Mini`, `Qwen4-35B-A3B`, `Muse-Glimmer 1.0`, `Muse-Glimmer-1.5-30B`), TOML/JSON + CLI 오버라이드(`ptx-cli plan` / `ptx-serve`) | **PASS** |
+| **단일 통합 엔진** | `--engine auto`로 체크포인트 자동 판별(`Inkling-2-Mini`, `Qwen4-35B-A3B`, `Muse-Glimmer 1.0`, `Muse-Glimmer-1.5-30B`), TOML/JSON + CLI 오버라이드(`ptx-cli plan` / `ptx-serve serve`) | **PASS** |
 | **무(無) Python/NCCL/Ray** | 단일 프로세스 2-GPU **UVA P2P AllReduce** (`4.48 µs` B=1, CUDA Graph 완전 캡처 가능), Rust 기반 토크나이저·채팅 템플릿·추론/툴 파서·HTTP SSE 서버 | **PASS** |
 | **Zero-Spill Blackwell 커널** | 전체 **288개 `sm_120a` CUDA 함수 `STL = 0`, `LDL = 0`** (`cuobjdump -sass` 전수 감사) | **PASS** |
-| **범용 양자화 & 비대칭 KV 압축** | **14종 가중치 포맷**(`BF16/FP16/FP8/MXFP8/NVFP4/MXFP4/INT8/INT4`) 디스패치 + **36조합 비대칭 `(K, V)` 분할 압축** + **QAT 하이브리드 Global `NVFP4` / SWA `BF16` 1M 컨텍스트 KV** | **PASS** |
+| **범용 양자화 & 비대칭 KV 압축** | **14종 가중치 포맷**(`BF16/FP16/FP8/MXFP8/NVFP4/MXFP4/INT8/INT4`) 디스패치 + **49조합(`7×7`, NVFP4 포함) 비대칭 `(K, V)` 분할 압축** + **QAT 하이브리드 Global `NVFP4` / SWA `BF16` 1M 컨텍스트 KV** | **PASS** |
 | **S3 안전 초고속 VMM Sleep/Wake** | `cuMemUnmap` 기반 가상주소(VA) 보존 슬립(`48~102 ms` / VRAM `147~215 MiB/GPU`), Qwen4 19.07 GiB PLE `MADV_DONTNEED` (`0 B` 상주), 기상 후 프리필 로짓·토큰 **Bit-Exact** 복원 | **PASS** |
 | **전 모델 4단계 게이트 통과** | 4개 실모델(Inkling-2-Mini, Qwen4-35B-A3B, Muse-Glimmer 1.0, Muse-Glimmer 1.5 + DFlash2-16) 모두 Gate 1~4 통과, 전체 테스트 **178/178 PASS**, `clippy -D warnings` 0건 | **PASS** |
 
@@ -31,16 +31,16 @@
 ptx-serve/
 ├── crates/
 │   ├── ptx-fsm/      # 엔진·세션·슬립(Active/Sleeping/Waking) 상태 머신 및 원자적 가드
-│   ├── ptx-weights/  # 체크포인트 자동 판별, 14종 가중치 포맷 레지스트리, Safetensors/GGUF 로더, Droppable NVMe mmap PLE
-│   ├── ptx-kv/       # Paged KV 블록 관리자, 36조합 Split (K, V) 플래너, QAT Hybrid Global/SWA 1M 예산 플래너, Host L2 KV
-│   ├── ptx-text/     # 네이티브 Rust 토크나이저·채팅 렌더러·스트리밍 파서 (Inkling2 / Qwen4 / Muse 1.0 & 1.5 ATEM / NemoChonk)
+│   ├── ptx-weights/  # 체크포인트 자동 판별, 14종 가중치 포맷 레지스트리, Safetensors/GGUF 로더
+│   ├── ptx-kv/       # Paged KV 블록 관리자, 49조합(7×7) Split (K, V) 플래너, QAT Hybrid Global/SWA 1M 예산 플래너, Host L2 KV
+│   ├── ptx-text/     # 네이티브 Rust 토크나이저·채팅 렌더러·스트리밍 파서·Droppable NVMe mmap PLE (Inkling2 / Qwen4 / Muse 1.0 & 1.5 ATEM / NemoChonk)
 │   ├── ptx-ffi/      # CUDA C++ (sm_120a) 커널 288함수, UVA P2P, CUDA VMM Sleep, CUDA Graph, cuBLASLt 하이브리드 디스패치
-│   ├── ptx-http/     # OpenAI 호환 HTTP/SSE 서버, 샘플링/Stop/Logprobs/Reasoning/Tool-Call, llguidance 구조화 출력, /sleep /wake_up
-│   └── ptx-cli/      # 단일 통합 실행 파일 (`ptx-serve`, `ptx-cli plan|serve`), TOML/JSON + CLI 희소 병합
-├── cpu_kernels/           # 독립 AVX-512 MXFP4 MoE 오프로드 커널 (Zero-Spill, 포화 방지 VNNI/BF16, Dual-GPU LRU 캐시)
+│   ├── ptx-http/     # OpenAI 호환 HTTP/SSE 서버, 샘플링/Stop/Logprobs/Reasoning/Tool-Call, /v1/engine/state, /sleep /wake_up
+│   └── ptx-cli/      # 단일 통합 실행 파일 (`ptx-serve serve`, `ptx-cli plan|serve`), TOML/JSON + CLI 희소 병합, llguidance 구조화 출력
+├── cpu_kernels/           # 독립 AVX-512 MXFP4 MoE 오프로드 라이브러리 (Zero-Spill, 포화 방지 VNNI/BF16, Dual-GPU LRU 캐시)
 ├── bench/                 # Wave 1B 하드웨어 실리콘 기준선 마이크로벤치마크 5종
 ├── scripts/               # 모델별 Golden 로짓 생성기 4종 및 격리 페어 루프 하네스 (`pair_loop.py`)
-└── docs/spec/             # 모델별 검증 수학·텐서·샤딩·토크나이저 명세서 6종 (`hw-microbench` + 5모델)
+└── docs/spec/             # 사용·운영 가이드, 아키텍처·확장 플레이북, 하드웨어 기준선, 모델별 수학·텐서 명세서 8종
 ```
 
 ### 2.2 지원 정밀도 및 KV 캐시 압축 매트릭스
@@ -49,11 +49,11 @@ ptx-serve/
   - 부동소수점: `BF16`, `FP16`, `FP8 (E4M3 / E5M2)`, `MXFP8`, `NVFP4`, `MXFP4`
   - 정수형: `INT8 (W8A8, W8A16, Q8_0)`, `INT4 (AWQ, GPTQ, Q4_0, Q4_K_M / Q4_K_XL)`
   - 하이브리드 체크포인트 자동 처리: 예) `Muse-Glimmer 1.0`의 `MIXED_PRECISION` (`NVFP4` + `MXFP8` + `BF16`), `Muse-Glimmer 1.5`의 `W4A16_NVFP4` + QAT `NVFP4` Global KV.
-- **비대칭 분할 `(K, V)` 캐시 압축 (36조합 + QAT Hybrid):**
-  - `--k-cache-dtype` / `--v-cache-dtype`를 `{bf16, fp16, fp8_e4m3, fp8_e5m2, int8, int4}` 중에서 독립 지정(6×6 = 36조합) + 그룹 크기(`--k-cache-group-size`, `--v-cache-group-size`) 조절.
+- **비대칭 분할 `(K, V)` 캐시 압축 (49조합 + QAT Hybrid):**
+  - `--k-cache-dtype` / `--v-cache-dtype`를 `{bf16, fp16, fp8_e4m3, fp8_e5m2, int8, int4, nvfp4}` 중에서 독립 지정(7×7 = 49조합) + 그룹 크기(`--k-cache-group-size`, `--v-cache-group-size`) 조절.
   - 하이브리드 모델용 별도 레이어 정책: `--swa-k-cache-dtype` / `--swa-v-cache-dtype`로 Sliding Window Attention(SWA) 레이어는 `BF16`을 유지하면서 Global Attention 레이어만 `NVFP4 (block=16, unit scale=1.0)` 등으로 선택 압축.
 - **OpenAI API 및 샘플링 기능:**
-  - `/v1/chat/completions`, `/v1/completions`, `/v1/models`, `/health`, `/metrics`, `/sleep?level=1`, `/wake_up`
+  - `/v1/chat/completions`, `/v1/models`, `/v1/engine/state`, `/v1/engine/load`, `/health`, `/metrics`, `/is_sleeping`, `/sleep?level=1`, `/wake_up`
   - `temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`(결정적 리플레이 검증), `stop`, `logprobs`/`top_logprobs`, `reasoning_content` 분리 스트리밍, tool calling, `llguidance` 기반 JSON Schema/Grammar 제약 생성.
 
 ---
@@ -80,7 +80,7 @@ ptx-serve/
 
 | 모델 | 아키텍처 / 정밀도 | 정확도 (Golden Parity) | B=1 Spec OFF (E2E / Dec) | B=1 DFlash2 (E2E / Dec) | B=8 최대 처리량 (E2E / Dec) | 부팅 시간 (vs 기준) | VMM Sleep VRAM |
 |---|---|---|---:|---:|---:|---:|---:|
-| **Inkling-2-Mini** + DFlash2 | 32L Hybrid + 500K KV (`NVFP4`) | **256/256 (100%)**<br>cos `1.000000` | `98.6 / 101.8` tok/s<br>(vLLM `95.2~98.2`) | **`224.2 / 234.9`** tok/s<br>(`α=3.81`, `mean 4.81`) | **`691.0 / 775.6`** tok/s<br>(vLLM `551.4`, **+25.3%**) | Warm **`2.05 s`**<br>HDD Cold `50.5 s` (98.9% 한계) | **`193 MiB`** / GPU<br>(Split KV `155 MiB`) |
+| **Inkling-2-Mini** + DFlash2 | 24→48L Looped MoE + 500K KV (`NVFP4`) | **256/256 (100%)**<br>cos `1.000000` | `98.6 / 101.8` tok/s<br>(vLLM `95.2~98.2`) | **`224.2 / 234.9`** tok/s<br>(`α=3.81`, `mean 4.81`) | **`691.0 / 775.6`** tok/s<br>(vLLM `551.4`, **+25.3%**) | Warm **`2.05 s`**<br>HDD Cold `50.5 s` (98.9% 한계) | **`193 MiB`** / GPU<br>(Split KV `155 MiB`) |
 | **Qwen4-35B-A3B** + DFlash2 + PLE | 40L Hybrid HC/GDN/QSA MoE (`NVFP4`) + 19.07 GiB PLE | **253/256** (p1~3 64/64)<br>OFF↔ON **256/256** | **`126.0 / 130.3`** tok/s<br>(vLLM `103.8`, **+21.4%**) | **`245.3 ~ 466.4`** tok/s<br>(Dec `268.8 ~ 564.1`) | **`709.1 / 952.5`** tok/s<br>(vLLM `502.0`, **+41.3%**) | Cold NVMe **`13.42 s`**<br>(vLLM `189 s`, **14.1×**) | **`215 MiB`** / GPU (`102 ms`)<br>PLE **`0 B`**, cgroup `4.53 GiB` |
 | **Muse-Glimmer 1.0** (RadixArk) | 52L Dense Hybrid SWA/Global (`NVFP4/MXFP8/BF16`) | **256/256 (100%)**<br>**51.72M 로짓 오차 0** | **`39.18 / 39.80`** tok/s<br>(Ref `14.81`, **2.65×**) | — (단독 모델) | **`230.7 / 295.5`** tok/s<br>(Ref `103.9`, **2.22×**) | Warm **`2.02 s`**<br>HDD Cold `61.1 s` | **`147 MiB`** / GPU (`48 ms`)<br>Wake `2.08 s` Bit-Exact |
 | **Muse-Glimmer 1.5** + DFlash2-16 | 52L Dense Hybrid + 1M QAT `NVFP4` Global KV (`W4A16_NVFP4`) | OFF **256/256** · DF2 **512/512**<br>**136/136 수락 단계 일치** | **`46.04 / 47.13`** tok/s<br>(Ref `18.84`, **2.44×**) | **`130.4 / 136.7`** tok/s<br>(`p3_reason` **`317.6 / 364.9`**) | **`369.2 / 397.4`** tok/s<br>(Ref `162.4`, **2.27×**) | Warm **`2.13 s`**<br>(Ref `72.7 s`, **34×**) | **`173 MiB`** / GPU<br>Wake `2.17 s` Bit-Exact |
@@ -91,7 +91,7 @@ ptx-serve/
 
 #### A. Qwen4-35B-A3B + DFlash2 + Droppable Layer-2 Engram PLE
 
-- **특수 아키텍처 도전 과제:** Hyper-Connections(HC 4-stream), Gated DeltaNet(GDN 선형 어텐션), QSA(Full Attention), MoE 라우팅(`128` 전문가 중 `top-8` + 공유 전문가), 그리고 **19.07 GiB NVMe 상주 Layer-2 Engram PLE 임베딩 테이블**(기존 vLLM에서는 슬립/부팅 시 32 GiB cgroup RAM OOM 및 189초 콜드 스타트 유발).
+- **특수 아키텍처 도전 과제:** Hyper-Connections(HC 4-stream), Gated DeltaNet(GDN 선형 어텐션), QSA(Full Attention), MoE 라우팅(`256` 전문가 중 `top-8` + 공유 전문가), 그리고 **19.07 GiB NVMe 상주 Layer-2 Engram PLE 임베딩 테이블**(기존 vLLM에서는 슬립/부팅 시 32 GiB cgroup RAM OOM 및 189초 콜드 스타트 유발).
 - **프롬프트별·배치별 처리량 (`qwen4_e2e_report.json`):**
 
 | 워크로드 | 모드 | `ptx-serve` E2E | `ptx-serve` Decode | 수락 길이 (`mean_acc`) | vLLM 기준 | 향상폭 |
@@ -114,7 +114,7 @@ ptx-serve/
 
 #### B. Meta `Muse-Glimmer-1.5-30B-NVFP4` + Official `DFlash2-16` + QAT Hybrid 1M KV
 
-- **아키텍처 특징:** 52개 레이어 중 **39개 SWA 레이어(`window=8192`) + 13개 Global Attention 레이어**, `W4A16_NVFP4` 가중치, QAT 학습된 **Global 13L `NVFP4 (block=16, unit scale=1.0)` KV 캐시**, 그리고 공식 **DFlash2 (`block_size = 16`, 15 draft tokens/step)** 어시스턴트 모델.
+- **아키텍처 특징:** 52개 레이어 중 **39개 SWA 레이어(`window=2048`, `DenseLimit=8192`) + 13개 Global Attention 레이어**, `W4A16_NVFP4` 가중치, QAT 학습된 **Global 13L `NVFP4 (block=16, unit scale=1.0)` KV 캐시**, 그리고 공식 **DFlash2 (`block_size = 16`, 15 draft tokens/step)** 어시스턴트 모델.
 - **배치·모드별 처리량 (`muse15_e2e_report.json`):**
 
 | 배치 / 모드 | `ptx-serve` E2E | `ptx-serve` Decode | PyTorch/vLLM 참조 | 배속 (`Speedup`) |
@@ -156,9 +156,9 @@ ptx-serve/
 
 짧은 64~128토큰 벤치마크의 프리필·수락률 편향을 배제하기 위해, 4개 실전 도메인(**`code`** Python async HTTP/WebSocket 서버, **`korean`** 6장 기술 아티클, **`math`** 조합·BFPRT·동적 CHT 증명/C++20, **`json`** 멀티리전 관측 플랫폼 명세)에서 **각 1,024토큰 출력 (`B=4` 4,096토큰 · `B=8` 8,192토큰)**, `temperature = 0.0`, 프리픽스 캐시 OFF 조건으로 양쪽 엔진의 **순수 `Decode tok/s`** 와 **DFlash2 수락률**을 1:1 실측했다.
 
-#### A. Qwen4-35B-A3B (`1,024`토큰 · `ptx-serve` 무손실 BF16 밀집 vs vLLM 0.35 최강 FP8-밀집 튜닝판)
+#### A. Qwen4-35B-A3B (`1,024`토큰 · `ptx-serve` 행별 FP8 밀집·BF16 HC/PLE vs vLLM 0.35 최강 FP8-밀집 튜닝판)
 
-| 워크로드 (`1,024`토큰 순수 디코딩) | vLLM 0.35 (FP8 튜닝, `CG64`, `GPU_UTIL=0.955`) | `ptx-serve` (웜 PLE, BF16 밀집) | `ptx-serve` (콜드 NVMe PLE 1차) | 향상폭 (웜 vs vLLM) | DFlash2 수락 길이 (수락률 %, `K=7`) | OFF↔ON 일치 |
+| 워크로드 (`1,024`토큰 순수 디코딩) | vLLM 0.35 (FP8 튜닝, `CG64`, `GPU_UTIL=0.955`) | `ptx-serve` (웜 PLE, FP8 밀집·BF16 HC/PLE) | `ptx-serve` (콜드 NVMe PLE 1차) | 향상폭 (웜 vs vLLM) | DFlash2 수락 길이 (수락률 %, `K=7`) | OFF↔ON 일치 |
 |---|---:|---:|---:|---:|---|---:|
 | **B=1 · Spec OFF (4도메인 평균)** | `114.99 tok/s` | **`129.95 tok/s`** | `97.96 tok/s` | **+13.0%** | — | — |
 | **B=1 · DFlash2 — `code`** | `197.25 tok/s` (`2.66 / 23.7%`) | **`201.65 tok/s`** | `104.19 tok/s` | **+2.2%** | **`2.60 tok/step` (`22.8%`)** | `1024/1024` |
@@ -206,8 +206,8 @@ ptx-serve/
    - Hyper-Connections 4-스트림 믹싱과 GDN 순환 상태 갱신, 라우팅 MoE GEMM을 제로-스필 `sm_120a` 커널로 통합해 `B=8` 순수 디코드 **`952.5 tok/s`**에 도달했다.
    - 19.07 GiB Layer-2 Engram PLE 테이블을 RAM에 복사하지 않고 NVMe `mmap` + 슬립 시 `MADV_DONTNEED`로 즉시 해제하여 콜드 부팅 **`189 s → 13.4 s` (14.1×)**, 슬립 시 전체 cgroup RAM **`4.53 GiB`**를 달성했다.
 5. **CUDA VMM 가상주소(VA) 보존 S3 슬립/기상**
-   - `cuMemAddressReserve`로 고정 가상주소를 확보하고 물리 메모리 핸들만 `cuMemUnmap`/`cuMemRelease`로 해제·재매핑한다. CUDA Graph 포인터 무효화 없이 `48~102 ms` 만에 VRAM을 `147~215 MiB/GPU`로 비워 호스트 S3 절전을 안전하게 수행한다.
-6. **QAT 하이브리드 Global `NVFP4` KV & 36조합 비대칭 Split `(K, V)`**
+   - `cuMemAddressReserve`로 고정 가상주소를 확보하고 물리 메모리 핸들만 `cuMemUnmap`/`cuMemRelease`로 해제·재매핑한다. Inkling은 CUDA Graph 포인터까지 그대로 유지하고, Qwen4·Muse는 VA를 유지한 채 슬립 시 그래프를 정리하고 기상 시 재캡처하며, `48~102 ms` 만에 VRAM을 `147~215 MiB/GPU`로 비워 호스트 S3 절전을 안전하게 수행한다.
+6. **QAT 하이브리드 Global `NVFP4` KV & 49조합 비대칭 Split `(K, V)`**
    - 1M 컨텍스트에서 39개 SWA 레이어는 `BF16` 정밀도를 유지하고 13개 Global 레이어만 `NVFP4 (block=16, unit scale=1.0)`로 압축(`3.56×` 절감)해 16 GiB GPU 2장에 `11.00 GiB/GPU`로 1M 컨텍스트를 실시간 상주시켰다.
 
 ---
@@ -243,11 +243,11 @@ ptx-cli plan \
   --spec-method dflash2 --num-speculative-tokens 15
 ```
 
-### 7.2 프로덕션 서빙 실행 예시 (`ptx-serve`)
+### 7.2 프로덕션 서빙 실행 예시 (`ptx-serve serve`)
 
 ```bash
 # 1) Muse-Glimmer 1.5 + DFlash2-16 + 1M QAT Hybrid KV
-ptx-serve \
+ptx-serve serve \
   --engine auto \
   --model-path /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
   --draft-path /path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
@@ -259,7 +259,7 @@ ptx-serve \
   --enable-cudagraph --enable-sleep-mode
 
 # 2) Qwen4-35B-A3B + DFlash2 + Droppable PLE
-ptx-serve \
+ptx-serve serve \
   --engine auto \
   --model-path /path/to/Qwen4-35B-A3B-NVFP4 \
   --draft-path /path/to/dflash2_block_input \
@@ -270,7 +270,7 @@ ptx-serve \
   --enable-cudagraph --enable-sleep-mode
 
 # 3) TOML 설정 파일 + CLI 오버라이드 (CLI 옵션이 파일보다 우선)
-ptx-serve --config ./serve.toml --k-cache-dtype fp8_e4m3 --v-cache-dtype int4 --v-cache-group-size 32
+ptx-serve serve --config ./serve.toml --k-cache-dtype fp8_e4m3 --v-cache-dtype int4 --v-cache-group-size 32
 ```
 
 ### 7.3 S3 절전 연동 워크플로

@@ -3,7 +3,7 @@
 > **TL;DR** — 소비자가 그래픽카드 **RTX 5060 Ti 16GB × 2 (PCIe Gen5 ×8, NVLink 없음)** 한 대에서 Python · PyTorch · Ray · NCCL을 전부 걷어내고 **Rust + Blackwell(`sm_120a`) 인라인 PTX** 단일 바이너리(`~18 MiB`)로 LLM 서빙 엔진을 처음부터 만들었습니다.  
 > 짧은 문장 편향을 없애기 위해 **코딩 · 한국어 기술 문서 · 수학/알고리즘 증명 · 구조화 JSON** 4개 실전 도메인에서 **각 1,024토큰 장문 출력(B=4 4,096토큰 · B=8 8,192토큰)**의 **순수 디코딩 속도(`Decode tok/s`)와 DFlash2 수락률**을 정면 측정했습니다.
 > - **Muse-Glimmer 1.5 (30B NVFP4 + DFlash2-16):** 1K 순수 디코딩 **Spec OFF `45.8 tok/s` (`2.84×`)**, **DFlash2-16 코딩 `180.7` (`3.39×`) · JSON `187.5` (`3.01×`) · 수학 `169.7` (`2.36×`) · 한국어 `102.2` (`2.45×`)**, **B=8 `341.4 tok/s` (`2.67×`)**, **16GB×2에서 100만(1M) 컨텍스트 `11.00 GiB/GPU` 실할당**!
-> - **Qwen4-35B-A3B (NVFP4 + DFlash2 + 19GB PLE):** 밀집층·`lm_head`·DFlash2까지 FP8으로 깎아 놓은 **vLLM 0.35 최강 튜닝판**을 상대로도 **무손실 BF16 밀집층을 유지한 채 전 항목 우위** (**Spec OFF `130.0` [+13.0%]**, **DFlash2 한국어 `226.4` [+18.5%] · 수학 `333.8` [수락률 46.9%]**, **B=8 `664.1` [+36.5%]**), **부팅 `186초 → 14.7초` (`12.7×`)**, **S3 슬립 `215 MiB/GPU` (`102 ms`)**!
+> - **Qwen4-35B-A3B (NVFP4 + DFlash2 + 19GB PLE):** 밀집층·`lm_head`·DFlash2까지 FP8으로 깎아 놓은 **vLLM 0.35 최강 튜닝판**을 상대로도 원본 체크포인트 직적재(밀집 투영·`lm_head` 업로드 시 행별 FP8 E4M3, HC·PLE·라우터·임베딩 BF16)로 **전 항목 우위** (**Spec OFF `130.0` [+13.0%]**, **DFlash2 한국어 `226.4` [+18.5%] · 수학 `333.8` [수락률 46.9%]**, **B=8 `664.1` [+36.5%]**), **부팅 `186초 → 14.7초` (`12.7×`)**, **S3 슬립 `215 MiB/GPU` (`102 ms`)**!
 
 ---
 
@@ -13,9 +13,9 @@
 
 ![1,024토큰 장문 출력 순수 디코딩 속도 비교](assets/ptx-serve-01-throughput-comparison.png)
 
-### Qwen4-35B-A3B (1,024토큰 · `ptx-serve` 무손실 BF16 밀집 vs vLLM 0.35 FP8-밀집 튜닝판)
+### Qwen4-35B-A3B (1,024토큰 · `ptx-serve` 행별 FP8 밀집·BF16 HC/PLE vs vLLM 0.35 FP8-밀집 튜닝판)
 
-| 워크로드 (`1,024`토큰 순수 디코딩) | vLLM 0.35 (FP8 튜닝판) | `ptx-serve` (BF16 밀집) | 향상폭 | DFlash2 수락 길이 (수락률) |
+| 워크로드 (`1,024`토큰 순수 디코딩) | vLLM 0.35 (FP8 튜닝판) | `ptx-serve` (FP8 밀집·BF16 HC/PLE) | 향상폭 | DFlash2 수락 길이 (수락률) |
 |---|---:|---:|---:|---|
 | **B=1 · Spec OFF (4도메인 평균)** | `115.0 tok/s` | **`130.0 tok/s`** | **+13.0%** | — |
 | **B=1 · DFlash2 — 코딩 (`code`)** | `197.3 tok/s` | **`201.7 tok/s`** | **+2.2%** | `2.60 tok/step` (**22.8%**) |
@@ -25,7 +25,7 @@
 | **B=4 · Spec OFF / DFlash2 (4,096토큰)** | `340.4 / 455.2 tok/s` | **`400.9 / 465.3 tok/s`** | **+17.8% / +2.2%** | `2.98 tok/step` (**28.3%**) |
 | **B=8 · Spec OFF / DFlash2 (8,192토큰)** | `581.8 / 486.5 tok/s` | **`663.3 / 664.1 tok/s`** | **+14.0% / +36.5%** | `2.98 tok/step` (**28.3%**) |
 
-- **포인트:** 비교군 vLLM은 속도 극대화를 위해 밀집층·어텐션·`lm_head`·드래프터까지 FP8로 양자화하고 `GPU_UTIL=0.955` + `CUDA Graph [1..64]`를 먹인 최강 운영 설정(부팅 `186초`, RAM `27.2 GiB`, 절전 불가)입니다. 그럼에도 `ptx-serve`는 **밀집층·`lm_head` 무손실 BF16 + 부팅 `14.7초` + S3 슬립(`215 MiB`)**을 유지하면서 전 항목을 앞섰고, 특히 B=8 DFlash2에서 vLLM의 KV 부족 큐잉(`486.5`) 없이 **`664.1 tok/s` (+36.5%)**를 기록했습니다. (4개 도메인 전체 OFF↔ON 그리디 일치 **`4,096 / 4,096 = 100%`**)
+- **포인트:** 비교군 vLLM은 속도 극대화를 위해 밀집층·어텐션·`lm_head`·드래프터까지 FP8로 양자화하고 `GPU_UTIL=0.955` + `CUDA Graph [1..64]`를 먹인 최강 운영 설정(부팅 `186초`, RAM `27.2 GiB`, 절전 불가)입니다. `ptx-serve` 역시 원본 체크포인트에서 밀집 투영·`lm_head`·`draft.fc`를 업로드 시 행별 FP8 E4M3로 변환(HC·PLE·라우터·임베딩은 BF16 유지)하되, **부팅 `14.7초` + S3 슬립(`215 MiB`)**을 유지하면서 전 항목을 앞섰고, 특히 B=8 DFlash2에서 vLLM의 KV 부족 큐잉(`486.5`) 없이 **`664.1 tok/s` (+36.5%)**를 기록했습니다. (4개 도메인 전체 OFF↔ON 그리디 일치 **`4,096 / 4,096 = 100%`**)
 
 ### Muse-Glimmer-1.5-30B-NVFP4 (1,024토큰 · `ptx-serve sm_120a` vs PyTorch/vLLM 참조)
 
@@ -58,7 +58,7 @@
 ![부팅 속도, VMM 슬립, 1M 컨텍스트 VRAM 분석](assets/ptx-serve-02-boot-sleep-1m-kv.png)
 
 - **부팅 시간 (`12.7× ~ 34×` 단축):** Python·PyTorch·Ray·NCCL 초기화를 제거하고 병렬 `mmap` 직적재로 **Qwen4 `186~189초 → 13.4~14.7초`**, **Muse 1.5 웜 부팅 `72.7초 → 2.13초`** 달성.
-- **홈서버 S3 절전 대응 (VMM 슬립 `173~215 MiB/GPU`):** `cuMemUnmap`으로 CUDA 가상주소(VA)와 CUDA Graph를 보존한 채 물리 VRAM만 **`~100 ms` 만에 대피**합니다. Qwen4의 **19.07 GiB Engram PLE 테이블**은 NVMe `mmap` + `MADV_DONTNEED`로 슬립 시 호스트 상주량을 **`0 B`** 로 해제(전체 RAM `4.53 GiB`)해 32 GiB RAM 서버에서도 OOM 없이 S3 절전·기상(로짓 Bit-Exact)이 가능합니다.
+- **홈서버 S3 절전 대응 (VMM 슬립 `173~215 MiB/GPU`):** `cuMemUnmap`으로 CUDA 가상주소(VA)를 보존(Inkling은 CUDA Graph도 유지, Qwen4·Muse는 기상 시 재캡처)한 채 물리 VRAM만 **`~100 ms` 만에 대피**합니다. Qwen4의 **19.07 GiB Engram PLE 테이블**은 NVMe `mmap` + `MADV_DONTNEED`로 슬립 시 호스트 상주량을 **`0 B`** 로 해제(전체 RAM `4.53 GiB`)해 32 GiB RAM 서버에서도 OOM 없이 S3 절전·기상(로짓 Bit-Exact)이 가능합니다.
 - **16GB 카드 2장에서 100만(1M) 컨텍스트 실구동:** Muse 1.5의 39개 SWA 레이어는 `BF16`을 유지하고 13개 Global 레이어만 QAT **`NVFP4 (block=16, unit scale=1.0)`**로 **`3.56×` 압축**(`6.54 → 1.87 GiB/GPU`)해 **1M 토큰 KV 전체를 실할당하고도 GPU당 `11.00 GiB / 15.93 GiB`** (`4.9 GiB` 여유, BF16 대비 로짓 코사인 `0.9978`, 프리픽스 일치 `96.9%`).
 
 ---
@@ -72,7 +72,7 @@
 3. **Full-Decode CUDA Graph + 1-Wave 36-SM + L2 프리페치:** 36 SM / 32 MiB L2 구조에 맞춘 1-Wave `sandwich` 중첩, 20-SM L2 프리페치, 단문 `causal_tile` 어텐션+게이트 융합, Draft conv TP=2 분할(`-105 MiB/GPU`).
 4. **Qwen4 하이브리드 코어 + Droppable NVMe `mmap` PLE:** 4-way HC · GDN · Sparse Indexer · 256-전문가 NVFP4 MoE 융합 + 19.07 GiB PLE 제로카피 `mmap`.
 5. **VA 보존 CUDA VMM Sleep/Wake:** `~100 ms` 대피 → S3 절전 → 기상 후 로짓 Bit-Exact 복원.
-6. **QAT Global `NVFP4` + 36조합 비대칭 Split `(K, V)`:** 단일 바이너리(`--engine auto`)에서 14종 가중치 포맷 + `K/V` 독립 36조합 압축 + 1M 하이브리드 KV 통합 지원.
+6. **QAT Global `NVFP4` + 49조합(`7×7`) 비대칭 Split `(K, V)`:** 단일 바이너리(`--engine auto`)에서 14종 가중치 포맷 + `K/V` 독립 49조합 압축 + 1M 하이브리드 KV 통합 지원.
 
 ---
 
